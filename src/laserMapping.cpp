@@ -1,19 +1,19 @@
 // #include <so3_math.h>
-#include <nav_msgs/Odometry.h>
-#include <nav_msgs/Path.h>
-#include <visualization_msgs/Marker.h>
+#include <nav_msgs/msg/odometry.hpp>
+#include <nav_msgs/msg/path.hpp>
+#include <visualization_msgs/msg/marker.hpp>
 #include <pcl_conversions/pcl_conversions.h>
 #include <pcl/point_cloud.h>
 #include <pcl/point_types.h>
 #include <pcl/filters/voxel_grid.h>
 #include <pcl/io/pcd_io.h>
-#include <tf/transform_datatypes.h>
-#include <tf/transform_broadcaster.h>
+#include <tf2_geometry_msgs/tf2_geometry_msgs.hpp> 
+#include <tf2/LinearMath/Quaternion.h> 
+#include <tf2_ros/transform_broadcaster.h>
 #include "li_initialization.h"
 #include <malloc.h>
 // #include <cv_bridge/cv_bridge.h>
 // #include "matplotlibcpp.h"
-// #include <ros/console.h>
 
 using namespace std;     
 
@@ -42,14 +42,14 @@ pcl::VoxelGrid<PointType> downSizeFilterMap;
 
 V3D euler_cur;
 
-nav_msgs::Path path;
-nav_msgs::Odometry odomAftMapped;
-geometry_msgs::PoseStamped msg_body_pose;
+nav_msgs::msg::Path path;
+nav_msgs::msg::Odometry odomAftMapped;
+geometry_msgs::msg::PoseStamped msg_body_pose;
 
 void SigHandle(int sig)
 {
     flg_exit = true;
-    ROS_WARN("catch sig %d", sig);
+    RCLCPP_WARN(logger, "catch sig %d", sig);
     sig_buffer.notify_all();
 }
 
@@ -149,22 +149,22 @@ void MapIncremental() {
     ivox_->AddPoints(points_to_add);
 }
 
-void publish_init_map(const ros::Publisher & pubLaserCloudFullRes)
+void publish_init_map(const rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr & pubLaserCloudFullRes)
 {
     int size_init_map = init_feats_world->size();
 
-    sensor_msgs::PointCloud2 laserCloudmsg;
-                
+    sensor_msgs::msg::PointCloud2 laserCloudmsg;
+
     pcl::toROSMsg(*init_feats_world, laserCloudmsg);
-        
-    laserCloudmsg.header.stamp = ros::Time().fromSec(lidar_end_time);
+
+    laserCloudmsg.header.stamp = get_ros_time(lidar_end_time);
     laserCloudmsg.header.frame_id = "camera_init";
-    pubLaserCloudFullRes.publish(laserCloudmsg);
+    pubLaserCloudFullRes->publish(laserCloudmsg);
 }
 
 PointCloudXYZI::Ptr pcl_wait_pub(new PointCloudXYZI(500000, 1));
 PointCloudXYZI::Ptr pcl_wait_save(new PointCloudXYZI());
-void publish_frame_world(const ros::Publisher & pubLaserCloudFullRes)
+void publish_frame_world(const rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr & pubLaserCloudFullRes)
 {
     if (scan_pub_en)
     {
@@ -180,12 +180,12 @@ void publish_frame_world(const ros::Publisher & pubLaserCloudFullRes)
             laserCloudWorld->points[i].z = feats_down_world->points[i].z;
             laserCloudWorld->points[i].intensity = feats_down_world->points[i].intensity; // feats_down_world->points[i].y; //
         }
-        sensor_msgs::PointCloud2 laserCloudmsg;
+        sensor_msgs::msg::PointCloud2 laserCloudmsg;
         pcl::toROSMsg(*laserCloudWorld, laserCloudmsg);
-        
-        laserCloudmsg.header.stamp = ros::Time().fromSec(lidar_end_time);
+
+        laserCloudmsg.header.stamp = get_ros_time(lidar_end_time);
         laserCloudmsg.header.frame_id = "camera_init";
-        pubLaserCloudFullRes.publish(laserCloudmsg);
+        pubLaserCloudFullRes->publish(laserCloudmsg);
         // publish_count -= PUBFRAME_PERIOD;
     }
     
@@ -222,7 +222,7 @@ void publish_frame_world(const ros::Publisher & pubLaserCloudFullRes)
     }
 }
 
-void publish_frame_body(const ros::Publisher & pubLaserCloudFull_body)
+void publish_frame_body(const rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr & pubLaserCloudFull_body)
 {
     int size = feats_undistort->points.size();
     PointCloudXYZI::Ptr laserCloudIMUBody(new PointCloudXYZI(size, 1));
@@ -233,11 +233,11 @@ void publish_frame_body(const ros::Publisher & pubLaserCloudFull_body)
                             &laserCloudIMUBody->points[i]);
     }
 
-    sensor_msgs::PointCloud2 laserCloudmsg;
+    sensor_msgs::msg::PointCloud2 laserCloudmsg;
     pcl::toROSMsg(*laserCloudIMUBody, laserCloudmsg);
-    laserCloudmsg.header.stamp = ros::Time().fromSec(lidar_end_time);
+    laserCloudmsg.header.stamp = get_ros_time(lidar_end_time);
     laserCloudmsg.header.frame_id = "body";
-    pubLaserCloudFull_body.publish(laserCloudmsg);
+    pubLaserCloudFull_body->publish(laserCloudmsg);
     // publish_count -= PUBFRAME_PERIOD;
 }
 
@@ -268,62 +268,60 @@ void set_posestamp(T & out)
     }
 }
 
-void publish_odometry(const ros::Publisher & pubOdomAftMapped)
+void publish_odometry(const rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr & pubOdomAftMapped)
 {
     odomAftMapped.header.frame_id = "camera_init";
     odomAftMapped.child_frame_id = "body";
     if (publish_odometry_without_downsample)
     {
-        odomAftMapped.header.stamp = ros::Time().fromSec(time_current);
+        odomAftMapped.header.stamp = get_ros_time(time_current);
     }
     else
     {
-        odomAftMapped.header.stamp = ros::Time().fromSec(lidar_end_time);
+        odomAftMapped.header.stamp = get_ros_time(lidar_end_time);
     }
     set_posestamp(odomAftMapped.pose.pose);
-    
-    pubOdomAftMapped.publish(odomAftMapped);
 
-    static tf::TransformBroadcaster br;
-    tf::Transform                   transform;
-    tf::Quaternion                  q;
-    transform.setOrigin(tf::Vector3(odomAftMapped.pose.pose.position.x, \
-                                    odomAftMapped.pose.pose.position.y, \
-                                    odomAftMapped.pose.pose.position.z));
-    q.setW(odomAftMapped.pose.pose.orientation.w);
-    q.setX(odomAftMapped.pose.pose.orientation.x);
-    q.setY(odomAftMapped.pose.pose.orientation.y);
-    q.setZ(odomAftMapped.pose.pose.orientation.z);
-    transform.setRotation( q );
-    br.sendTransform( tf::StampedTransform( transform, odomAftMapped.header.stamp, "camera_init", "body") );
+    pubOdomAftMapped->publish(odomAftMapped);
+
+    geometry_msgs::msg::TransformStamped transform;
+    transform.header.frame_id = "camera_init";
+    transform.child_frame_id = "body";
+    transform.transform.translation.x = odomAftMapped.pose.pose.position.x;
+    transform.transform.translation.y = odomAftMapped.pose.pose.position.y;
+    transform.transform.translation.z = odomAftMapped.pose.pose.position.z;
+    transform.transform.rotation.w = odomAftMapped.pose.pose.orientation.w;
+    transform.transform.rotation.x = odomAftMapped.pose.pose.orientation.x;
+    transform.transform.rotation.y = odomAftMapped.pose.pose.orientation.y;
+    transform.transform.rotation.z = odomAftMapped.pose.pose.orientation.z;
+    transform.header.stamp = odomAftMapped.header.stamp;
+    tf_br->sendTransform(transform);
 }
 
-void publish_path(const ros::Publisher pubPath)
+void publish_path(const rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr & pubPath)
 {
     set_posestamp(msg_body_pose.pose);
-    // msg_body_pose.header.stamp = ros::Time::now();
-    msg_body_pose.header.stamp = ros::Time().fromSec(lidar_end_time);
+    // msg_body_pose.header.stamp = nh->get_clock()->now();
+    msg_body_pose.header.stamp = get_ros_time(lidar_end_time);
     msg_body_pose.header.frame_id = "camera_init";
     static int jjj = 0;
     jjj++;
     // if (jjj % 2 == 0) // if path is too large, the rvis will crash
     {
         path.poses.emplace_back(msg_body_pose);
-        pubPath.publish(path);
+        pubPath->publish(path);
     }
 }        
 
 int main(int argc, char** argv)
 {
-    ros::init(argc, argv, "laserMapping");
-    ros::NodeHandle nh("~");
-    ros::AsyncSpinner spinner(0);
-    spinner.start();
+    rclcpp::init(argc, argv);
+    rclcpp::Node::SharedPtr nh = std::make_shared<rclcpp::Node>("laserMapping");
     readParameters(nh);
     cout<<"lidar_type: "<<lidar_type<<endl;
     ivox_ = std::make_shared<IVoxType>(ivox_options_);
-    
-    path.header.stamp    = ros::Time().fromSec(lidar_end_time);
+
+    path.header.stamp    = get_ros_time(lidar_end_time);
     path.header.frame_id ="camera_init";
 
     /*** variables definition for counting ***/
@@ -371,38 +369,41 @@ int main(int argc, char** argv)
     open_file();
 
     /*** ROS subscribe initialization ***/
-    ros::Subscriber sub_pcl = p_pre->lidar_type == AVIA ? \
-        nh.subscribe(lid_topic, 200000, livox_pcl_cbk) : \
-        nh.subscribe(lid_topic, 200000, standard_pcl_cbk);
-    ros::Subscriber sub_imu = nh.subscribe(imu_topic, 200000, imu_cbk);
+    rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr sub_pcl_pc_;
+    rclcpp::Subscription<livox_ros_driver2::msg::CustomMsg>::SharedPtr sub_pcl_livox_;
+    if (p_pre->lidar_type == AVIA) {
+        sub_pcl_livox_ = nh->create_subscription<livox_ros_driver2::msg::CustomMsg>(lid_topic, 200000, livox_pcl_cbk);
+    } else {
+        sub_pcl_pc_ = nh->create_subscription<sensor_msgs::msg::PointCloud2>(lid_topic, 200000, standard_pcl_cbk);
+    }
+    rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr sub_imu = nh->create_subscription<sensor_msgs::msg::Imu>(imu_topic, 200000, imu_cbk);
 
-    ros::Publisher pubLaserCloudFullRes = nh.advertise<sensor_msgs::PointCloud2>
-            ("/cloud_registered", 1000);
-    ros::Publisher pubLaserCloudFullRes_body = nh.advertise<sensor_msgs::PointCloud2>
-            ("/cloud_registered_body", 1000);
-    // ros::Publisher pubLaserCloudEffect  = nh.advertise<sensor_msgs::PointCloud2>
-            // ("/cloud_effected", 1000);
-    ros::Publisher pubLaserCloudMap = nh.advertise<sensor_msgs::PointCloud2>
-            ("/Laser_map", 1000);
-    ros::Publisher pubOdomAftMapped = nh.advertise<nav_msgs::Odometry> 
-            ("/aft_mapped_to_init", 1000);
-    ros::Publisher pubPath          = nh.advertise<nav_msgs::Path> 
+    rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudFullRes = nh->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_registered", 1000);
+    rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudFullRes_body = nh->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_registered_body", 1000);
+    rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudEffect = nh->create_publisher<sensor_msgs::msg::PointCloud2>("/cloud_effected", 1000);
+    rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudMap = nh->create_publisher<sensor_msgs::msg::PointCloud2>("/Laser_map", 1000);
+    rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr pubOdomAftMapped = nh->create_publisher<nav_msgs::msg::Odometry>("/aft_mapped_to_init", 1000);
+    rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr pubPath = nh->create_publisher<nav_msgs::msg::Path>("/path", 1000);
             ("/path", 1000);
-    // ros::Publisher plane_pub = nh.advertise<visualization_msgs::Marker>
-            // ("/planner_normal", 1000);
+    rclcpp::Publisher<visualization_msgs::msg::Marker>::SharedPtr plane_pub = nh->create_publisher<visualization_msgs::msg::Marker>("/planner_normal", 1000);
+    tf2_ros::TransformBroadcaster::SharedPtr tf_broadcaster = std::make_shared<tf2_ros::TransformBroadcaster>(nh);
 //------------------------------------------------------------------------------------------------------
     signal(SIGINT, SigHandle);
-    ros::Rate loop_rate(500);
-    bool status = ros::ok();
-    while (status)
+    rclcpp::Rate loop_rate(500);
+
+    while (rclcpp::ok())
     {
         if (flg_exit) break;
-        ros::spinOnce();
+
+        rclcpp::executors::SingleThreadedExecutor executor;
+        executor.add_node(nh);
+        executor.spin_some();
+
         if(sync_packages(Measures)) 
         {
             if (flg_reset)
             {
-                ROS_WARN("reset when rosbag play back");
+                RCLCPP_WARN(logger, "reset when rosbag play back");
                 p_imu->Reset();
                 feats_undistort.reset(new PointCloudXYZI());
                 if (use_imu_as_input)
@@ -433,7 +434,7 @@ int main(int argc, char** argv)
                 flg_first_scan = false;
                 if (first_imu_time < 1)
                 {
-                    first_imu_time = imu_next.header.stamp.toSec();
+                    first_imu_time = get_time_sec(imu_next.header.stamp);
                     printf("first imu time: %f\n", first_imu_time);
                 }
                 time_current = 0.0;
@@ -446,7 +447,7 @@ int main(int argc, char** argv)
                     // kf_output.x_.acc *= -1; 
 
                     {
-                        while (Measures.lidar_beg_time > imu_next.header.stamp.toSec()) // if it is needed for the new map?
+                        while (Measures.lidar_beg_time > get_time_sec(imu_next.header.stamp)) // if it is needed for the new map?
                         {
                             imu_deque.pop_front();
                             if (imu_deque.empty())
@@ -604,7 +605,7 @@ int main(int argc, char** argv)
                     {
                         if(imu_en)
                         {
-                            while (time_current > imu_next.header.stamp.toSec())
+                            while (time_current > get_time_sec(imu_next.header.stamp))
                             {
                                 imu_deque.pop_front();
                                 if (imu_deque.empty()) break;
@@ -621,8 +622,8 @@ int main(int argc, char** argv)
                     }
                     if(imu_en && !imu_deque.empty())
                     {
-                        bool last_imu = imu_next.header.stamp.toSec() == imu_deque.front()->header.stamp.toSec();
-                        while (imu_next.header.stamp.toSec() < time_predict_last_const && !imu_deque.empty())
+                        bool last_imu = get_time_sec(imu_next.header.stamp) == get_time_sec(imu_deque.front()->header.stamp);
+                        while (get_time_sec(imu_next.header.stamp) < time_predict_last_const && !imu_deque.empty())
                         {
                             if (!last_imu)
                             {
@@ -638,7 +639,7 @@ int main(int argc, char** argv)
                                 imu_next = *(imu_deque.front());
                             }
                         }
-                        bool imu_comes = time_current > imu_next.header.stamp.toSec();
+                        bool imu_comes = time_current > get_time_sec(imu_next.header.stamp);
                         while (imu_comes) 
                         {
                             imu_upda_cov = true;
@@ -646,16 +647,16 @@ int main(int argc, char** argv)
                             acc_avr   <<imu_next.linear_acceleration.x, imu_next.linear_acceleration.y, imu_next.linear_acceleration.z;
 
                             /*** covariance update ***/
-                            double dt = imu_next.header.stamp.toSec() - time_predict_last_const;
+                            double dt = get_time_sec(imu_next.header.stamp) - time_predict_last_const;
                             kf_output.predict(dt, Q_output, input_in, true, false);
-                            time_predict_last_const = imu_next.header.stamp.toSec(); // big problem
-                            
+                            time_predict_last_const = get_time_sec(imu_next.header.stamp); // big problem
+
                             {
-                                double dt_cov = imu_next.header.stamp.toSec() - time_update_last; 
+                                double dt_cov = get_time_sec(imu_next.header.stamp) - time_update_last;
 
                                 if (dt_cov > 0.0)
                                 {
-                                    time_update_last = imu_next.header.stamp.toSec();
+                                    time_update_last = get_time_sec(imu_next.header.stamp);
                                     double propag_imu_start = omp_get_wtime();
 
                                     kf_output.predict(dt_cov, Q_output, input_in, false, true);
@@ -670,7 +671,7 @@ int main(int argc, char** argv)
                             if (imu_deque.empty()) break;
                             imu_last = imu_next;
                             imu_next = *(imu_deque.front());
-                            imu_comes = time_current > imu_next.header.stamp.toSec();
+                            imu_comes = time_current > get_time_sec(imu_next.header.stamp);
                         }
                     }
                     if (flg_reset)
@@ -696,7 +697,7 @@ int main(int argc, char** argv)
 
                     if (feats_down_size < 1)
                     {
-                        ROS_WARN("No point, skip this scan!\n");
+                        RCLCPP_WARN(logger, "No point, skip this scan!\n");
                         idx += time_seq[k];
                         continue;
                     }
@@ -711,7 +712,7 @@ int main(int argc, char** argv)
                     {
                         /******* Publish odometry *******/
 
-                        publish_odometry(pubOdomAftMapped);
+                        publish_odometry(pubOdomAftMapped, tf_broadcaster);
                         if (runtime_pos_log)
                         {
                             euler_cur = SO3ToEuler(kf_output.x_.rot);
@@ -741,67 +742,67 @@ int main(int argc, char** argv)
                         imu_last = imu_next;
                         imu_next = *(imu_deque.front());
 
-                    while (imu_next.header.stamp.toSec() > time_current && ((imu_next.header.stamp.toSec() < Measures.lidar_beg_time + lidar_time_inte )))
-                    { // >= ?
-                        if (is_first_frame)
-                        {
+                        while (get_time_sec(imu_next.header.stamp) > time_current && ((get_time_sec(imu_next.header.stamp) < Measures.lidar_beg_time + lidar_time_inte)))
+                        { // >= ?
+                            if (is_first_frame)
                             {
                                 {
-                                    while (imu_next.header.stamp.toSec() < Measures.lidar_beg_time + lidar_time_inte)
                                     {
-                                        // meas.imu.emplace_back(imu_deque.front()); should add to initialization
-                                        imu_deque.pop_front();
-                                        if(imu_deque.empty()) break;
-                                        imu_last = imu_next;
-                                        imu_next = *(imu_deque.front());
+                                        while (get_time_sec(imu_next.header.stamp) < Measures.lidar_beg_time + lidar_time_inte)
+                                        {
+                                            // meas.imu.emplace_back(imu_deque.front()); should add to initialization
+                                            imu_deque.pop_front();
+                                            if(imu_deque.empty()) break;
+                                            imu_last = imu_next;
+                                            imu_next = *(imu_deque.front());
+                                        }
                                     }
+                                    break;
                                 }
-                                break;
-                            }
-                            angvel_avr<<imu_last.angular_velocity.x, imu_last.angular_velocity.y, imu_last.angular_velocity.z;
-                                            
-                            acc_avr   <<imu_last.linear_acceleration.x, imu_last.linear_acceleration.y, imu_last.linear_acceleration.z;
+                                angvel_avr<<imu_last.angular_velocity.x, imu_last.angular_velocity.y, imu_last.angular_velocity.z;
+                                                
+                                acc_avr   <<imu_last.linear_acceleration.x, imu_last.linear_acceleration.y, imu_last.linear_acceleration.z;
 
-                            imu_upda_cov = true;
-                            time_update_last = time_current;
-                            time_predict_last_const = time_current;
-
-                                is_first_frame = false;
-                        }
-                        time_current = imu_next.header.stamp.toSec();
-
-                        if (!is_first_frame)
-                        {
-                        double dt = time_current - time_predict_last_const;
-                        {
-                            double dt_cov = time_current - time_update_last;
-                            if (dt_cov > 0.0)
-                            {
-                                kf_output.predict(dt_cov, Q_output, input_in, false, true);
+                                imu_upda_cov = true;
                                 time_update_last = time_current;
+                                time_predict_last_const = time_current;
+
+                                    is_first_frame = false;
                             }
-                            kf_output.predict(dt, Q_output, input_in, true, false);
+                            time_current = get_time_sec(imu_next.header.stamp);
+
+                            if (!is_first_frame)
+                            {
+                                double dt = time_current - time_predict_last_const;
+                                {
+                                    double dt_cov = time_current - time_update_last;
+                                    if (dt_cov > 0.0)
+                                    {
+                                        kf_output.predict(dt_cov, Q_output, input_in, false, true);
+                                        time_update_last = time_current;
+                                    }
+                                    kf_output.predict(dt, Q_output, input_in, true, false);
+                                }
+
+                                time_predict_last_const = time_current;
+
+                                angvel_avr<<imu_next.angular_velocity.x, imu_next.angular_velocity.y, imu_next.angular_velocity.z;
+                                acc_avr   <<imu_next.linear_acceleration.x, imu_next.linear_acceleration.y, imu_next.linear_acceleration.z; 
+                                // acc_avr_norm = acc_avr * G_m_s2 / acc_norm;
+                                kf_output.update_iterated_dyn_share_IMU();
+                                imu_deque.pop_front();
+                                if (imu_deque.empty()) break;
+                                imu_last = imu_next;
+                                imu_next = *(imu_deque.front());
+                            }
+                            else
+                            {
+                                imu_deque.pop_front();
+                                if (imu_deque.empty()) break;
+                                imu_last = imu_next;
+                                imu_next = *(imu_deque.front());
+                            }
                         }
-
-                        time_predict_last_const = time_current;
-
-                        angvel_avr<<imu_next.angular_velocity.x, imu_next.angular_velocity.y, imu_next.angular_velocity.z;
-                        acc_avr   <<imu_next.linear_acceleration.x, imu_next.linear_acceleration.y, imu_next.linear_acceleration.z; 
-                        // acc_avr_norm = acc_avr * G_m_s2 / acc_norm;
-                        kf_output.update_iterated_dyn_share_IMU();
-                        imu_deque.pop_front();
-                        if (imu_deque.empty()) break;
-                        imu_last = imu_next;
-                        imu_next = *(imu_deque.front());
-                    }
-                    else
-                    {
-                        imu_deque.pop_front();
-                        if (imu_deque.empty()) break;
-                        imu_last = imu_next;
-                        imu_next = *(imu_deque.front());
-                    }
-                    }
                     }
                 }
             }
@@ -811,186 +812,186 @@ int main(int argc, char** argv)
                 effct_feat_num = 0;
                 if (time_seq.size() > 0)
                 {
-                double pcl_beg_time = Measures.lidar_beg_time;
-                idx = -1;
-                for (k = 0; k < time_seq.size(); k++)
-                {
-                    PointType &point_body  = feats_down_body->points[idx+time_seq[k]];
-                    time_current = point_body.curvature / 1000.0 + pcl_beg_time;
-                    if (is_first_frame)
+                    double pcl_beg_time = Measures.lidar_beg_time;
+                    idx = -1;
+                    for (k = 0; k < time_seq.size(); k++)
                     {
-                        while (time_current > imu_next.header.stamp.toSec()) 
+                        PointType &point_body  = feats_down_body->points[idx+time_seq[k]];
+                        time_current = point_body.curvature / 1000.0 + pcl_beg_time;
+                        if (is_first_frame)
+                        {
+                            while (time_current > get_time_sec(imu_next.header.stamp)) 
+                            {
+                                imu_deque.pop_front();
+                                if (imu_deque.empty()) break;
+                                imu_last = imu_next;
+                                imu_next = *(imu_deque.front());
+                            }
+                            imu_prop_cov = true;
+
+                            is_first_frame = false;
+                            t_last = time_current;
+                            time_update_last = time_current; 
+                            {
+                                input_in.gyro<<imu_last.angular_velocity.x, imu_last.angular_velocity.y, imu_last.angular_velocity.z;                 
+                                input_in.acc<<imu_last.linear_acceleration.x, imu_last.linear_acceleration.y, imu_last.linear_acceleration.z;
+                                input_in.acc = input_in.acc * G_m_s2 / acc_norm;
+                            }
+                        }
+                        
+                        while (time_current > get_time_sec(imu_next.header.stamp)) // && !imu_deque.empty())
                         {
                             imu_deque.pop_front();
+                            
+                            input_in.gyro<<imu_last.angular_velocity.x, imu_last.angular_velocity.y, imu_last.angular_velocity.z;
+                            input_in.acc <<imu_last.linear_acceleration.x, imu_last.linear_acceleration.y, imu_last.linear_acceleration.z; 
+                            input_in.acc    = input_in.acc * G_m_s2 / acc_norm; 
+                            double dt = get_time_sec(imu_last.header.stamp) - t_last;
+
+                            double dt_cov = get_time_sec(imu_last.header.stamp) - time_update_last;
+                            if (dt_cov > 0.0)
+                            {
+                                kf_input.predict(dt_cov, Q_input, input_in, false, true); 
+                                time_update_last = get_time_sec(imu_last.header.stamp); //time_current;
+                            }
+                            kf_input.predict(dt, Q_input, input_in, true, false); 
+                            t_last = get_time_sec(imu_last.header.stamp);
+                            imu_prop_cov = true;
+
                             if (imu_deque.empty()) break;
                             imu_last = imu_next;
                             imu_next = *(imu_deque.front());
-                        }
-                        imu_prop_cov = true;
-
-                        is_first_frame = false;
+                            // imu_upda_cov = true;
+                        }     
+                        if (flg_reset)
+                        {
+                            break;
+                        }     
+                        double dt = time_current - t_last;
                         t_last = time_current;
-                        time_update_last = time_current; 
-                        {
-                            input_in.gyro<<imu_last.angular_velocity.x, imu_last.angular_velocity.y, imu_last.angular_velocity.z;                 
-                            input_in.acc<<imu_last.linear_acceleration.x, imu_last.linear_acceleration.y, imu_last.linear_acceleration.z;
-                            input_in.acc = input_in.acc * G_m_s2 / acc_norm;
-                        }
-                    }
-                    
-                    while (time_current > imu_next.header.stamp.toSec()) // && !imu_deque.empty())
-                    {
-                        imu_deque.pop_front();
+                        double propag_start = omp_get_wtime();
                         
-                        input_in.gyro<<imu_last.angular_velocity.x, imu_last.angular_velocity.y, imu_last.angular_velocity.z;
-                        input_in.acc <<imu_last.linear_acceleration.x, imu_last.linear_acceleration.y, imu_last.linear_acceleration.z; 
-                        input_in.acc    = input_in.acc * G_m_s2 / acc_norm; 
-                        double dt = imu_last.header.stamp.toSec() - t_last;
-
-                        double dt_cov = imu_last.header.stamp.toSec() - time_update_last;
-                        if (dt_cov > 0.0)
-                        {
-                            kf_input.predict(dt_cov, Q_input, input_in, false, true); 
-                            time_update_last = imu_last.header.stamp.toSec(); //time_current;
+                        if(!prop_at_freq_of_imu)
+                        {   
+                            double dt_cov = time_current - time_update_last;
+                            if (dt_cov > 0.0)
+                            {    
+                                kf_input.predict(dt_cov, Q_input, input_in, false, true); 
+                                time_update_last = time_current; 
+                            }
                         }
                         kf_input.predict(dt, Q_input, input_in, true, false); 
-                        t_last = imu_last.header.stamp.toSec();
-                        imu_prop_cov = true;
 
-                        if (imu_deque.empty()) break;
-                        imu_last = imu_next;
-                        imu_next = *(imu_deque.front());
-                        // imu_upda_cov = true;
-                    }     
-                    if (flg_reset)
-                    {
-                        break;
-                    }     
-                    double dt = time_current - t_last;
-                    t_last = time_current;
-                    double propag_start = omp_get_wtime();
-                    
-                    if(!prop_at_freq_of_imu)
-                    {   
-                        double dt_cov = time_current - time_update_last;
-                        if (dt_cov > 0.0)
-                        {    
-                            kf_input.predict(dt_cov, Q_input, input_in, false, true); 
-                            time_update_last = time_current; 
-                        }
-                    }
-                    kf_input.predict(dt, Q_input, input_in, true, false); 
+                        propag_time += omp_get_wtime() - propag_start;
 
-                    propag_time += omp_get_wtime() - propag_start;
-
-                    double t_update_start = omp_get_wtime();
-                    
-                    if (feats_down_size < 1)
-                    {
-                        ROS_WARN("No point, skip this scan!\n");
-
-                        idx += time_seq[k];
-                        continue;
-                    }
-                    if (!kf_input.update_iterated_dyn_share_modified()) 
-                    {
-                        idx = idx+time_seq[k];
-                        continue;
-                    }
-
-                    solve_start = omp_get_wtime();
-
-                    if (publish_odometry_without_downsample)
-                    {
-                        /******* Publish odometry *******/
-
-                        publish_odometry(pubOdomAftMapped);
-                        if (runtime_pos_log)
+                        double t_update_start = omp_get_wtime();
+                        
+                        if (feats_down_size < 1)
                         {
-                            euler_cur = SO3ToEuler(kf_input.x_.rot);
-                            fout_out << setw(20) << Measures.lidar_beg_time - first_lidar_time << " " << euler_cur.transpose() << " " << kf_input.x_.pos.transpose() << " " << kf_input.x_.vel.transpose() \
-                            <<" "<<kf_input.x_.bg.transpose()<<" "<<kf_input.x_.ba.transpose()<<" "<<kf_input.x_.gravity.transpose()<<" "<<feats_undistort->points.size()<<endl;
-                        }
-                    }
+                            RCLCPP_WARN(logger, "No point, skip this scan!\n");
 
-                    for (int j = 0; j < time_seq[k]; j++)
-                    {
-                        PointType &point_body_j  = feats_down_body->points[idx+j+1];
-                        PointType &point_world_j = feats_down_world->points[idx+j+1];
-                        pointBodyToWorld(&point_body_j, &point_world_j); 
-                    }
-                    solve_time += omp_get_wtime() - solve_start;
-                
-                    update_time += omp_get_wtime() - t_update_start;
-                    idx = idx + time_seq[k];
-                }  
+                            idx += time_seq[k];
+                            continue;
+                        }
+                        if (!kf_input.update_iterated_dyn_share_modified()) 
+                        {
+                            idx = idx+time_seq[k];
+                            continue;
+                        }
+
+                        solve_start = omp_get_wtime();
+
+                        if (publish_odometry_without_downsample)
+                        {
+                            /******* Publish odometry *******/
+
+                            publish_odometry(pubOdomAftMapped, tf_broadcaster);
+                            if (runtime_pos_log)
+                            {
+                                euler_cur = SO3ToEuler(kf_input.x_.rot);
+                                fout_out << setw(20) << Measures.lidar_beg_time - first_lidar_time << " " << euler_cur.transpose() << " " << kf_input.x_.pos.transpose() << " " << kf_input.x_.vel.transpose() \
+                                <<" "<<kf_input.x_.bg.transpose()<<" "<<kf_input.x_.ba.transpose()<<" "<<kf_input.x_.gravity.transpose()<<" "<<feats_undistort->points.size()<<endl;
+                            }
+                        }
+
+                        for (int j = 0; j < time_seq[k]; j++)
+                        {
+                            PointType &point_body_j  = feats_down_body->points[idx+j+1];
+                            PointType &point_world_j = feats_down_world->points[idx+j+1];
+                            pointBodyToWorld(&point_body_j, &point_world_j); 
+                        }
+                        solve_time += omp_get_wtime() - solve_start;
+                    
+                        update_time += omp_get_wtime() - t_update_start;
+                        idx = idx + time_seq[k];
+                    }  
                 }
                 else
                 {
                     if (!imu_deque.empty())
                     { 
-                    imu_last = imu_next;
-                    imu_next = *(imu_deque.front());
-                    while (imu_next.header.stamp.toSec() > time_current && ((imu_next.header.stamp.toSec() < Measures.lidar_beg_time + lidar_time_inte)))
-                    { // >= ?
-                        if (is_first_frame)
-                        {
-                            {
-                                {
-                                    while (imu_next.header.stamp.toSec() < Measures.lidar_beg_time + lidar_time_inte)
-                                    {
-                                        imu_deque.pop_front();
-                                        if(imu_deque.empty()) break;
-                                        imu_last = imu_next;
-                                        imu_next = *(imu_deque.front());
-                                    }
-                                }
-                                
-                                break;
-                            }
-                            imu_prop_cov = true;
-                            
-                            t_last = time_current;
-                            time_update_last = time_current; 
-                            input_in.gyro<<imu_last.angular_velocity.x, imu_last.angular_velocity.y, imu_last.angular_velocity.z;
-                            input_in.acc   <<imu_last.linear_acceleration.x, imu_last.linear_acceleration.y, imu_last.linear_acceleration.z;
-                            input_in.acc = input_in.acc * G_m_s2 / acc_norm;
-                            
-                                is_first_frame = false;
-                            
-                        }
-                        time_current = imu_next.header.stamp.toSec();
-
-                        if (!is_first_frame)
-                        {
-                        double dt = time_current - t_last;
-
-                        double dt_cov = time_current - time_update_last;
-                        if (dt_cov > 0.0)
-                        {        
-                            // kf_input.predict(dt_cov, Q_input, input_in, false, true);
-                            time_update_last = imu_next.header.stamp.toSec(); //time_current;
-                        }
-                        // kf_input.predict(dt, Q_input, input_in, true, false);
-
-                        t_last = imu_next.header.stamp.toSec();
-                    
-                        input_in.gyro<<imu_next.angular_velocity.x, imu_next.angular_velocity.y, imu_next.angular_velocity.z;
-                        input_in.acc<<imu_next.linear_acceleration.x, imu_next.linear_acceleration.y, imu_next.linear_acceleration.z; 
-                        input_in.acc = input_in.acc * G_m_s2 / acc_norm;
-                        imu_deque.pop_front();
-                        if (imu_deque.empty()) break;
                         imu_last = imu_next;
                         imu_next = *(imu_deque.front());
-                        }
-                        else
-                        {
+                        while (get_time_sec(imu_next.header.stamp) > time_current && ((get_time_sec(imu_next.header.stamp) < Measures.lidar_beg_time + lidar_time_inte)))
+                        { // >= ?
+                            if (is_first_frame)
+                            {
+                                {
+                                    {
+                                        while (get_time_sec(imu_next.header.stamp) < Measures.lidar_beg_time + lidar_time_inte)
+                                        {
+                                            imu_deque.pop_front();
+                                            if(imu_deque.empty()) break;
+                                            imu_last = imu_next;
+                                            imu_next = *(imu_deque.front());
+                                        }
+                                    }
+                                    
+                                    break;
+                                }
+                                imu_prop_cov = true;
+                                
+                                t_last = time_current;
+                                time_update_last = time_current; 
+                                input_in.gyro<<imu_last.angular_velocity.x, imu_last.angular_velocity.y, imu_last.angular_velocity.z;
+                                input_in.acc   <<imu_last.linear_acceleration.x, imu_last.linear_acceleration.y, imu_last.linear_acceleration.z;
+                                input_in.acc = input_in.acc * G_m_s2 / acc_norm;
+                                
+                                    is_first_frame = false;
+                                
+                            }
+                            time_current = get_time_sec(imu_next.header.stamp);
+
+                            if (!is_first_frame)
+                            {
+                            double dt = time_current - t_last;
+
+                            double dt_cov = time_current - time_update_last;
+                            if (dt_cov > 0.0)
+                            {        
+                                // kf_input.predict(dt_cov, Q_input, input_in, false, true);
+                                time_update_last = get_time_sec(imu_next.header.stamp); //time_current;
+                            }
+                            // kf_input.predict(dt, Q_input, input_in, true, false);
+
+                            t_last = get_time_sec(imu_next.header.stamp);
+                        
+                            input_in.gyro<<imu_next.angular_velocity.x, imu_next.angular_velocity.y, imu_next.angular_velocity.z;
+                            input_in.acc<<imu_next.linear_acceleration.x, imu_next.linear_acceleration.y, imu_next.linear_acceleration.z; 
+                            input_in.acc = input_in.acc * G_m_s2 / acc_norm;
                             imu_deque.pop_front();
                             if (imu_deque.empty()) break;
                             imu_last = imu_next;
                             imu_next = *(imu_deque.front());
+                            }
+                            else
+                            {
+                                imu_deque.pop_front();
+                                if (imu_deque.empty()) break;
+                                imu_last = imu_next;
+                                imu_next = *(imu_deque.front());
+                            }
                         }
-                    }
                     }
                 }
             }
@@ -1004,7 +1005,7 @@ int main(int argc, char** argv)
             /******* Publish odometry downsample *******/
             if (!publish_odometry_without_downsample)
             {
-                publish_odometry(pubOdomAftMapped);
+                publish_odometry(pubOdomAftMapped, tf_broadcaster);
             }
 
             /*** add the feature points to map ***/
