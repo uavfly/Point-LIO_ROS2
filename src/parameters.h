@@ -75,6 +75,8 @@ extern double time_update_last, time_current, time_predict_last_const, t_last;
 
 extern MeasureGroup Measures;
 
+extern rclcpp::Logger logger;
+
 extern ofstream fout_out, fout_imu_pbp;
 void readParameters(rclcpp::Node::SharedPtr &nh);
 void open_file();

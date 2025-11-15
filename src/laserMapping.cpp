@@ -46,6 +46,8 @@ nav_msgs::msg::Path path;
 nav_msgs::msg::Odometry odomAftMapped;
 geometry_msgs::msg::PoseStamped msg_body_pose;
 
+rclcpp::Logger logger = rclcpp::get_logger("laserMapping");
+
 void SigHandle(int sig)
 {
     flg_exit = true;
@@ -268,7 +270,7 @@ void set_posestamp(T & out)
     }
 }
 
-void publish_odometry(const rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr & pubOdomAftMapped)
+void publish_odometry(const rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr & pubOdomAftMapped,  const std::shared_ptr<tf2_ros::TransformBroadcaster> &tf_br)
 {
     odomAftMapped.header.frame_id = "camera_init";
     odomAftMapped.child_frame_id = "body";
@@ -384,12 +386,11 @@ int main(int argc, char** argv)
     rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::SharedPtr pubLaserCloudMap = nh->create_publisher<sensor_msgs::msg::PointCloud2>("/Laser_map", 1000);
     rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr pubOdomAftMapped = nh->create_publisher<nav_msgs::msg::Odometry>("/aft_mapped_to_init", 1000);
     rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr pubPath = nh->create_publisher<nav_msgs::msg::Path>("/path", 1000);
-            ("/path", 1000);
     rclcpp::Publisher<visualization_msgs::msg::Marker>::SharedPtr plane_pub = nh->create_publisher<visualization_msgs::msg::Marker>("/planner_normal", 1000);
-    tf2_ros::TransformBroadcaster::SharedPtr tf_broadcaster = std::make_shared<tf2_ros::TransformBroadcaster>(nh);
+    std::shared_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster = std::make_shared<tf2_ros::TransformBroadcaster>(nh);
 //------------------------------------------------------------------------------------------------------
     signal(SIGINT, SigHandle);
-    rclcpp::Rate loop_rate(500);
+    rclcpp::Rate rate(500);
 
     while (rclcpp::ok())
     {
@@ -1055,8 +1056,7 @@ int main(int argc, char** argv)
                 dump_lio_state_to_log(fp);
             }
         }
-        status = ros::ok();
-        loop_rate.sleep();
+        rate.sleep();
     }
     //--------------------------save map-----------------------------------
     /* 1. make sure you have enough memories

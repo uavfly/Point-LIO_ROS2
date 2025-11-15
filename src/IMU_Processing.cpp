@@ -1,4 +1,5 @@
 #include "IMU_Processing.h"
+#include "parameters.h"
 
 const bool time_list(PointType &x, PointType &y) {return (x.curvature < y.curvature);};
 
@@ -116,7 +117,7 @@ void ImuProcess::Process(const MeasureGroup &meas, PointCloudXYZI::Ptr cur_pcl_u
 
         if (init_iter_num > MAX_INI_COUNT)
         {
-          ROS_INFO("IMU Initializing: %.1f %%", 100.0);
+          RCLCPP_WARN(logger, "IMU Initializing: %.1f %%", 100.0);
           imu_need_init_ = false;
           *cur_pcl_un_ = *(meas.lidar);
         }

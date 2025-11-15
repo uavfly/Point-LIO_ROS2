@@ -189,9 +189,10 @@ void imu_cbk(const sensor_msgs::msg::Imu::ConstSharedPtr &msg_in)
     // publish_count ++;
     sensor_msgs::msg::Imu::SharedPtr msg(new sensor_msgs::msg::Imu(*msg_in));
 
+    double timestamp = get_time_sec(msg->header.stamp);
+
     msg->header.stamp = get_ros_time(timestamp - timediff_imu_wrt_lidar - time_lag_IMU_wtr_lidar);
 
-    double timestamp = get_time_sec(msg->header.stamp);
     // printf("time_diff%f, %f, %f\n", last_timestamp_imu - timestamp, last_timestamp_imu, timestamp);
 
     if (timestamp < last_timestamp_imu)
@@ -309,7 +310,7 @@ bool sync_packages(MeasureGroup &meas)
         /*** push imu data, and pop from imu buffer ***/
         if (p_imu->imu_need_init_)
         {
-            double imu_time = imu_deque.front()->header.stamp.toSec();
+            double imu_time = get_time_sec(imu_deque.front()->header.stamp);
             imu_next = *(imu_deque.front());
             meas.imu.shrink_to_fit();
             while (imu_time < lidar_end_time)
@@ -318,7 +319,7 @@ bool sync_packages(MeasureGroup &meas)
                 imu_last = imu_next;
                 imu_deque.pop_front();
                 if(imu_deque.empty()) break;
-                imu_time = imu_deque.front()->header.stamp.toSec(); // can be changed
+                imu_time = get_time_sec(imu_deque.front()->header.stamp);
                 imu_next = *(imu_deque.front());
             }
         }
@@ -330,7 +331,7 @@ bool sync_packages(MeasureGroup &meas)
         /*** push imu data, and pop from imu buffer ***/
         if (p_imu->imu_need_init_)
         {
-            double imu_time = imu_deque.front()->header.stamp.toSec();
+            double imu_time = get_time_sec(imu_deque.front()->header.stamp);
             meas.imu.shrink_to_fit();
 
             imu_next = *(imu_deque.front());
@@ -340,7 +341,7 @@ bool sync_packages(MeasureGroup &meas)
                 imu_last = imu_next;
                 imu_deque.pop_front();
                 if(imu_deque.empty()) break;
-                imu_time = imu_deque.front()->header.stamp.toSec(); // can be changed
+                imu_time = get_time_sec(imu_deque.front()->header.stamp);
                 imu_next = *(imu_deque.front());
             }
         }

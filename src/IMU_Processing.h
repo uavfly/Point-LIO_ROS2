@@ -10,6 +10,8 @@
 #include <Eigen/Eigen>
 // #include "Estimator.h"
 #include <common_lib.h>
+#include <rclcpp/rclcpp.hpp>
+#include <rclcpp/logging.hpp>
 #include <pcl/common/io.h>
 #include <pcl/point_cloud.h>
 #include <pcl/point_types.h>

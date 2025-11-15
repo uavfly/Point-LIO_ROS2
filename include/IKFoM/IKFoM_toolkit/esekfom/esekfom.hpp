@@ -38,8 +38,7 @@
 
 #include <vector>
 #include <cstdlib>
-
-#include <boost/bind.hpp>
+#include <boost/bind/bind.hpp>
 #include <Eigen/Core>
 #include <Eigen/Geometry>
 #include <Eigen/Dense>
@@ -57,6 +56,7 @@
 namespace esekfom {
 
 using namespace Eigen;
+using namespace boost::placeholders;
 
 template<typename T>
 struct dyn_share_modified
