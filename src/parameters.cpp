@@ -73,7 +73,6 @@ void readParameters(rclcpp::Node::SharedPtr &nh)
   nh->declare_parameter<bool>("mapping.imu_en",true);
   nh->declare_parameter<bool>("mapping.extrinsic_est_en",true);
   nh->declare_parameter<double>("mapping.imu_time_inte",0.005);
-  nh->declare_parameter<double>("mapping.lidar_meas_cov",0.1);
   nh->declare_parameter<double>("mapping.acc_cov_input",0.1);
   nh->declare_parameter<double>("mapping.vel_cov",20);
   nh->declare_parameter<double>("mapping.gyr_cov_input",0.1);
@@ -88,7 +87,7 @@ void readParameters(rclcpp::Node::SharedPtr &nh)
   nh->declare_parameter<int>("preprocess.scan_line", 16);
   nh->declare_parameter<int>("preprocess.scan_rate", 10);
   nh->declare_parameter<int>("preprocess.timestamp_unit", 1);
-  nh->declare_parameter<double>("mapping.match_s", 81);
+  nh->declare_parameter<double>("mapping.match_s", 81.0);
   nh->declare_parameter<std::vector<double>>("mapping.gravity", std::vector<double>());
   nh->declare_parameter<std::vector<double>>("mapping.gravity_init", std::vector<double>());
   nh->declare_parameter<std::vector<double>>("mapping.extrinsic_T", std::vector<double>());
@@ -131,7 +130,6 @@ void readParameters(rclcpp::Node::SharedPtr &nh)
   nh->get_parameter("mapping.imu_en",imu_en);
   nh->get_parameter("mapping.extrinsic_est_en",extrinsic_est_en);
   nh->get_parameter("mapping.imu_time_inte",imu_time_inte);
-  nh->get_parameter("mapping.lidar_meas_cov",laser_point_cov);
   nh->get_parameter("mapping.acc_cov_input",acc_cov_input);
   nh->get_parameter("mapping.vel_cov",vel_cov);
   nh->get_parameter("mapping.gyr_cov_input",gyr_cov_input);
