@@ -23,13 +23,19 @@
 #include <sensor_msgs/msg/imu.hpp>
 #include <pcl/common/transforms.h>
 #include <geometry_msgs/msg/vector3.hpp>
+#include <OctVoxMap/OctVoxMapAdapter.hpp>
 
 // #define IVOX_NODE_TYPE_PHC
+#define IVOX_NODE_TYPE_OCTVOXMAP
 
-#ifdef IVOX_NODE_TYPE_PHC
-    using IVoxType = faster_lio::IVox<3, faster_lio::IVoxNodeType::PHC, PointType>;
+#ifdef IVOX_NODE_TYPE_OCTVOXMAP
+    using IVoxType = OctVoxMapAdapter<3, 0, PointType>;
 #else
-    using IVoxType = faster_lio::IVox<3, faster_lio::IVoxNodeType::DEFAULT, PointType>;
+    #ifdef IVOX_NODE_TYPE_PHC
+        using IVoxType = faster_lio::IVox<3, faster_lio::IVoxNodeType::PHC, PointType>;
+    #else
+        using IVoxType = faster_lio::IVox<3, faster_lio::IVoxNodeType::DEFAULT, PointType>;
+    #endif
 #endif
 
 extern bool is_first_frame;
