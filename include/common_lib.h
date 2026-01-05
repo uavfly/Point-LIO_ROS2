@@ -11,10 +11,14 @@
 #include <tf2_eigen/tf2_eigen.hpp>
 #include <../include/IKFoM/IKFoM_toolkit/esekfom/esekfom.hpp>
 #include <queue>
+#include <chrono>
 
 using namespace std;
 using namespace Eigen;
 
+inline double get_wtime() {
+    return std::chrono::duration<double>(std::chrono::high_resolution_clock::now().time_since_epoch()).count();
+}
 
 typedef MTK::vect<3, double> vect3;
 typedef MTK::SO3<double> SO3;

@@ -19,6 +19,7 @@ public:
     using InternalPointType = Eigen::Matrix<float, dim, 1>;
     using OctVoxMapType = LI2Sup::OctVoxMap<InternalPointType, float>;
     using KNNHeapType = typename OctVoxMapType::KNNHeapType;
+    using SearchCache = typename OctVoxMapType::SearchCache;
 
     enum class NearbyType {
         CENTER,
@@ -51,7 +52,7 @@ public:
         oct_vox_map_->insert(internal_points);
     }
 
-    bool GetClosestPoint(const PointType& pt, PointVector& closest_pt, int max_num = 5, double max_range = 5.0) {
+    bool GetClosestPoint(const PointType& pt, PointVector& closest_pt, int max_num = 5, double max_range = 5.0, SearchCache* cache = nullptr) {
         // OctVoxMap hardcodes K=5 in KNNHeap<5, Point>
         if (max_num > 5) max_num = 5; 
 
@@ -59,7 +60,7 @@ public:
         KNNHeapType top_K;
         
         // OctVoxMap::getTopK takes (Point, KNNHeap&)
-        oct_vox_map_->getTopK(internal_pt, top_K);
+        oct_vox_map_->getTopK(internal_pt, top_K, cache);
 
         closest_pt.clear();
         closest_pt.reserve(top_K.count);

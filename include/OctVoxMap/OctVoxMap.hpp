@@ -120,6 +120,11 @@ public:
     return true;
   }
 
+  const Point* getPointPtr(const uint8_t local_idx) const {
+    if (counts_[local_idx] == UNINIT_MASK) return nullptr;
+    return &points_[local_idx];
+  }
+
   static constexpr uint8_t UNINIT_MASK = 0x00;
   static constexpr uint8_t MAX_POINTS_PER_SUBVOXEL = 20;
   static constexpr double DISTANCE_THRESHOLD_SQ = 0.1 * 0.1;
@@ -194,6 +199,20 @@ public:
   void clear();
 
   void getTopK(const Point& point, KNNHeapType& top_K) const;
+
+  struct SearchCache {
+    KEY last_fine_key = KEY::Zero();
+    bool valid = false;
+    std::array<OctVoxType*, 60> voxel_ptrs;
+    uint64_t lookup_mask = 0;
+    
+    void reset() {
+        valid = false;
+        lookup_mask = 0;
+    }
+  };
+
+  void getTopK(const Point& point, KNNHeapType& top_K, SearchCache* cache) const;
 
   void getTopK_VN(const Point& point, KNNHeapType& top_K) const;
 
@@ -307,7 +326,24 @@ void OctVoxMap<Point, Scalar>::insert(const Points& cloud_world){
 
 template<typename Point, typename Scalar>
 void OctVoxMap<Point, Scalar>::getTopK(const Point& point, KNNHeapType& top_K) const {
+  getTopK(point, top_K, nullptr);
+}
+
+template<typename Point, typename Scalar>
+void OctVoxMap<Point, Scalar>::getTopK(const Point& point, KNNHeapType& top_K, SearchCache* cache) const {
   const KEY fine_key = (point * sub_inv_resolution_).array().floor().template cast<int>();
+  
+  bool use_cache = false;
+  if (cache) {
+      if (cache->valid && cache->last_fine_key == fine_key) {
+          use_cache = true;
+      } else {
+          cache->valid = true;
+          cache->last_fine_key = fine_key;
+          cache->lookup_mask = 0;
+      }
+  }
+
   KEY key;
   key[0] = fine_key[0] >> 1;
   key[1] = fine_key[1] >> 1;
@@ -321,14 +357,23 @@ void OctVoxMap<Point, Scalar>::getTopK(const Point& point, KNNHeapType& top_K) c
   
   const int pre_voxel_ptr_size = 8;
   OctVoxType* top_voxels_2_search[pre_voxel_ptr_size];
-  std::fill_n(top_voxels_2_search, pre_voxel_ptr_size, nullptr);
   
   for(uint8_t i = 0; i < pre_voxel_ptr_size; ++i)
   {
-    KEY delta_key = mirror_axis.cwiseProduct(HKNN_neighbor_voxel[i]);
-    KEY n_key = key + delta_key;
-    if (auto iter = grids_.find(n_key); iter != grids_.end()) {
-      top_voxels_2_search[i] = &iter->second->second;
+    if (use_cache && (cache->lookup_mask & (1ULL << i))) {
+        top_voxels_2_search[i] = cache->voxel_ptrs[i];
+    } else {
+        KEY delta_key = mirror_axis.cwiseProduct(HKNN_neighbor_voxel[i]);
+        KEY n_key = key + delta_key;
+        if (auto iter = grids_.find(n_key); iter != grids_.end()) {
+            top_voxels_2_search[i] = &iter->second->second;
+        } else {
+            top_voxels_2_search[i] = nullptr;
+        }
+        if (cache) {
+            cache->voxel_ptrs[i] = top_voxels_2_search[i];
+            cache->lookup_mask |= (1ULL << i);
+        }
     }
   }
 
@@ -342,34 +387,42 @@ void OctVoxMap<Point, Scalar>::getTopK(const Point& point, KNNHeapType& top_K) c
       const uint8_t neighbor_idx = *group_it++;
       uint8_t data_size = *group_it++;
       
+      OctVoxType* voxel_ptr = nullptr;
+
       if(neighbor_idx < pre_voxel_ptr_size)
       {
-        OctVoxType* voxel_ptr = top_voxels_2_search[neighbor_idx];
-        if (voxel_ptr) {
-          while (data_size--) {
-            uint8_t _local_idx = (*group_it++)^local_idx;
-            if (voxel_ptr->getPoint(_local_idx, __sub_point)) {
-              const float dist2 = (__sub_point - point).squaredNorm();
-              top_K.try_insert(dist2, __sub_point);
+        voxel_ptr = top_voxels_2_search[neighbor_idx];
+      }
+      else
+      {
+        if (use_cache && (cache->lookup_mask & (1ULL << neighbor_idx))) {
+            voxel_ptr = cache->voxel_ptrs[neighbor_idx];
+        } else {
+            KEY delta_key = mirror_axis.cwiseProduct(HKNN_neighbor_voxel[neighbor_idx]);
+            const KEY n_key = key + delta_key;
+            if (auto iter = grids_.find(n_key); iter != grids_.end()){
+                voxel_ptr = &iter->second->second;
             }
-          }
+            if (cache) {
+                cache->voxel_ptrs[neighbor_idx] = voxel_ptr;
+                cache->lookup_mask |= (1ULL << neighbor_idx);
+            }
         }
-        else group_it+=data_size;
-        continue;
       }
 
-      KEY delta_key = mirror_axis.cwiseProduct(HKNN_neighbor_voxel[neighbor_idx]);
-      const KEY n_key = key + delta_key;
-
-      if (auto iter = grids_.find(n_key); iter != grids_.end()){
-        OctVoxType* voxel_ptr = &iter->second->second;
-        while (data_size--){
-          const uint8_t _local_idx = (*group_it++)^local_idx;
-          if (voxel_ptr->getPoint(_local_idx, __sub_point)) {
-            float dist2 = (__sub_point - point).squaredNorm();
-            top_K.try_insert(dist2, __sub_point);
+      if (voxel_ptr) {
+          const auto& counts = voxel_ptr->counts_;
+          const auto& points = voxel_ptr->points_;
+          while (data_size--) {
+            uint8_t _local_idx = (*group_it++)^local_idx;
+            if (counts[_local_idx] != OctVoxType::UNINIT_MASK) {
+              const Point& pt = points[_local_idx];
+              const float dist2 = (pt - point).squaredNorm();
+              if (top_K.count < 5 || dist2 < top_K.max_dist2_) {
+                 top_K.try_insert(dist2, pt);
+              }
+            }
           }
-        }
       }
       else group_it+=data_size;
     }
@@ -396,12 +449,12 @@ void OctVoxMap<Point, Scalar>::getTopK_VN(const Point& point, KNNHeapType& top_K
     }
   }
 
-  Point pt;
   for(auto& voxel : voxels_2_search) {
     for(uint8_t _i = 0; _i < 8; ++_i) {
-      if(!voxel->getPoint(_i, pt)) continue;
-      float dist2 = (pt - point).squaredNorm();
-      top_K.try_insert(dist2, pt);
+      if(const Point* pt_ptr = voxel->getPointPtr(_i)) {
+        float dist2 = (*pt_ptr - point).squaredNorm();
+        top_K.try_insert(dist2, *pt_ptr);
+      }
     }
   }
 }

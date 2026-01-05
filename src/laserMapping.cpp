@@ -12,6 +12,11 @@
 #include <tf2_ros/transform_broadcaster.h>
 #include "li_initialization.h"
 #include <malloc.h>
+#include <tbb/parallel_for.h>
+#include <tbb/blocked_range.h>
+#include <tbb/enumerable_thread_specific.h>
+#include <chrono>
+
 // #include <cv_bridge/cv_bridge.h>
 // #include "matplotlibcpp.h"
 
@@ -119,34 +124,43 @@ void pointBodyLidarToIMU(PointType const * const pi, PointType * const po)
 }
 
 void MapIncremental() {
-    PointVector points_to_add;
     int cur_pts = feats_down_world->size();
-    points_to_add.reserve(cur_pts);
+    tbb::enumerable_thread_specific<PointVector> points_to_add_local;
 
-    for (size_t i = 0; i < cur_pts; ++i) {
-        /* decide if need add to map */
-        PointType &point_world = feats_down_world->points[i];
-        if (!Nearest_Points[i].empty()) {
-            const PointVector &points_near = Nearest_Points[i];
+    // Grainsize set to 256
+    tbb::parallel_for(tbb::blocked_range<int>(0, cur_pts, 256), [&](const tbb::blocked_range<int>& r) {
+        PointVector& local_points = points_to_add_local.local();
+        for (int i = r.begin(); i != r.end(); ++i) {
+            /* decide if need add to map */
+            PointType &point_world = feats_down_world->points[i];
+            if (!Nearest_Points[i].empty()) {
+                const PointVector &points_near = Nearest_Points[i];
 
-            Eigen::Vector3f center =
-                ((point_world.getVector3fMap() / filter_size_map_min).array().floor() + 0.5) * filter_size_map_min;
-            bool need_add = true;
-            for (int readd_i = 0; readd_i < points_near.size(); readd_i++) {
-                Eigen::Vector3f dis_2_center = points_near[readd_i].getVector3fMap() - center;
-                if (fabs(dis_2_center.x()) < 0.5 * filter_size_map_min &&
-                    fabs(dis_2_center.y()) < 0.5 * filter_size_map_min &&
-                    fabs(dis_2_center.z()) < 0.5 * filter_size_map_min) {
-                    need_add = false;
-                    break;
+                Eigen::Vector3f center =
+                    ((point_world.getVector3fMap() / filter_size_map_min).array().floor() + 0.5) * filter_size_map_min;
+                bool need_add = true;
+                for (int readd_i = 0; readd_i < points_near.size(); readd_i++) {
+                    Eigen::Vector3f dis_2_center = points_near[readd_i].getVector3fMap() - center;
+                    if (fabs(dis_2_center.x()) < 0.5 * filter_size_map_min &&
+                        fabs(dis_2_center.y()) < 0.5 * filter_size_map_min &&
+                        fabs(dis_2_center.z()) < 0.5 * filter_size_map_min) {
+                        need_add = false;
+                        break;
+                    }
                 }
+                if (need_add) {
+                    local_points.emplace_back(point_world);
+                }
+            } else {
+                local_points.emplace_back(point_world);
             }
-            if (need_add) {
-                points_to_add.emplace_back(point_world);
-            }
-        } else {
-            points_to_add.emplace_back(point_world);
         }
+    });
+
+    PointVector points_to_add;
+    points_to_add.reserve(cur_pts);
+    for (const auto& local_vec : points_to_add_local) {
+        points_to_add.insert(points_to_add.end(), local_vec.begin(), local_vec.end());
     }
     ivox_->AddPoints(points_to_add);
 }
@@ -229,11 +243,14 @@ void publish_frame_body(const rclcpp::Publisher<sensor_msgs::msg::PointCloud2>::
     int size = feats_undistort->points.size();
     PointCloudXYZI::Ptr laserCloudIMUBody(new PointCloudXYZI(size, 1));
 
-    for (int i = 0; i < size; i++)
-    {
-        pointBodyLidarToIMU(&feats_undistort->points[i], \
-                            &laserCloudIMUBody->points[i]);
-    }
+    // Grainsize set to 256
+    tbb::parallel_for(tbb::blocked_range<int>(0, size, 256), [&](const tbb::blocked_range<int>& r) {
+        for (int i = r.begin(); i != r.end(); ++i)
+        {
+            pointBodyLidarToIMU(&feats_undistort->points[i], \
+                                &laserCloudIMUBody->points[i]);
+        }
+    });
 
     sensor_msgs::msg::PointCloud2 laserCloudmsg;
     pcl::toROSMsg(*laserCloudIMUBody, laserCloudmsg);
@@ -392,12 +409,13 @@ int main(int argc, char** argv)
     signal(SIGINT, SigHandle);
     rclcpp::Rate rate(500);
 
+    rclcpp::executors::SingleThreadedExecutor executor;
+    executor.add_node(nh);
+
     while (rclcpp::ok())
     {
         if (flg_exit) break;
 
-        rclcpp::executors::SingleThreadedExecutor executor;
-        executor.add_node(nh);
         executor.spin_some();
 
         if(sync_packages(Measures)) 
@@ -478,10 +496,9 @@ int main(int argc, char** argv)
             solve_time = 0;
             propag_time = 0;
             update_time = 0;
-            t0 = omp_get_wtime();
+            t0 = get_wtime();
             
             /*** downsample the feature points in a scan ***/
-            t1 = omp_get_wtime();
             p_imu->Process(Measures, feats_undistort);
             if(space_down_sample)
             {
@@ -498,7 +515,7 @@ int main(int argc, char** argv)
                 time_seq = time_compressing<int>(feats_down_body);
                 feats_down_size = feats_down_body->points.size();
             }
-
+            t1 = get_wtime();
             if (!p_imu->after_imu_init_) // !p_imu->UseLIInit && 
             {
                 if (!p_imu->imu_need_init_)
@@ -555,38 +572,41 @@ int main(int argc, char** argv)
 
             Nearest_Points.resize(feats_down_size);
 
-            t2 = omp_get_wtime();
+            t2 = get_wtime();
             
             /*** iterated state estimation ***/
-            crossmat_list.reserve(feats_down_size);
-            pbody_list.reserve(feats_down_size);
+            crossmat_list.resize(feats_down_size);
+            pbody_list.resize(feats_down_size);
             // pbody_ext_list.reserve(feats_down_size);
                           
-            for (size_t i = 0; i < feats_down_body->size(); i++)
-            {
-                V3D point_this(feats_down_body->points[i].x,
-                            feats_down_body->points[i].y,
-                            feats_down_body->points[i].z);
-                pbody_list[i]=point_this;
-                if (!extrinsic_est_en)
-                // {
-                //     if (!use_imu_as_input)
-                //     {
-                //         point_this = kf_output.x_.offset_R_L_I * point_this + kf_output.x_.offset_T_L_I;
-                //     }
-                //     else
-                //     {
-                //         point_this = kf_input.x_.offset_R_L_I * point_this + kf_input.x_.offset_T_L_I;
-                //     }
-                // }
-                // else
+            // Grainsize set to 256
+            tbb::parallel_for(tbb::blocked_range<size_t>(0, feats_down_body->size(), 256), [&](const tbb::blocked_range<size_t>& r) {
+                for (size_t i = r.begin(); i != r.end(); ++i)
                 {
-                    point_this = Lidar_R_wrt_IMU * point_this + Lidar_T_wrt_IMU;
-                    M3D point_crossmat;
-                    point_crossmat << SKEW_SYM_MATRX(point_this);
-                    crossmat_list[i]=point_crossmat;
+                    V3D point_this(feats_down_body->points[i].x,
+                                feats_down_body->points[i].y,
+                                feats_down_body->points[i].z);
+                    pbody_list[i]=point_this;
+                    if (!extrinsic_est_en)
+                    // {
+                    //     if (!use_imu_as_input)
+                    //     {
+                    //         point_this = kf_output.x_.offset_R_L_I * point_this + kf_output.x_.offset_T_L_I;
+                    //     }
+                    //     else
+                    //     {
+                    //         point_this = kf_input.x_.offset_R_L_I * point_this + kf_input.x_.offset_T_L_I;
+                    //     }
+                    // }
+                    // else
+                    {
+                        point_this = Lidar_R_wrt_IMU * point_this + Lidar_T_wrt_IMU;
+                        M3D point_crossmat;
+                        point_crossmat << SKEW_SYM_MATRX(point_this);
+                        crossmat_list[i]=point_crossmat;
+                    }
                 }
-            }
+            });
             if (!use_imu_as_input)
             {     
                 bool imu_upda_cov = false;
@@ -658,14 +678,14 @@ int main(int argc, char** argv)
                                 if (dt_cov > 0.0)
                                 {
                                     time_update_last = get_time_sec(imu_next.header.stamp);
-                                    double propag_imu_start = omp_get_wtime();
+                                    double propag_imu_start = get_wtime();
 
                                     kf_output.predict(dt_cov, Q_output, input_in, false, true);
 
-                                    propag_time += omp_get_wtime() - propag_imu_start;
-                                    double solve_imu_start = omp_get_wtime();
+                                    propag_time += get_wtime() - propag_imu_start;
+                                    double solve_imu_start = get_wtime();
                                     kf_output.update_iterated_dyn_share_IMU();
-                                    solve_time += omp_get_wtime() - solve_imu_start;
+                                    solve_time += get_wtime() - solve_imu_start;
                                 }
                             }
                             imu_deque.pop_front();
@@ -681,7 +701,7 @@ int main(int argc, char** argv)
                     }
 
                     double dt = time_current - time_predict_last_const;
-                    double propag_state_start = omp_get_wtime();
+                    double propag_state_start = get_wtime();
                     if(!prop_at_freq_of_imu)
                     {
                         double dt_cov = time_current - time_update_last;
@@ -692,9 +712,9 @@ int main(int argc, char** argv)
                         }
                     }
                     kf_output.predict(dt, Q_output, input_in, true, false);
-                    propag_time += omp_get_wtime() - propag_state_start;
+                    propag_time += get_wtime() - propag_state_start;
                     time_predict_last_const = time_current;
-                    double t_update_start = omp_get_wtime();
+                    double t_update_start = get_wtime();
 
                     if (feats_down_size < 1)
                     {
@@ -707,7 +727,7 @@ int main(int argc, char** argv)
                         idx = idx+time_seq[k];
                         continue;
                     }
-                    solve_start = omp_get_wtime();
+                    solve_start = get_wtime();
                         
                     if (publish_odometry_without_downsample)
                     {
@@ -729,9 +749,9 @@ int main(int argc, char** argv)
                         pointBodyToWorld(&point_body_j, &point_world_j);
                     }
                 
-                    solve_time += omp_get_wtime() - solve_start;
+                    solve_time += get_wtime() - solve_start;
     
-                    update_time += omp_get_wtime() - t_update_start;
+                    update_time += get_wtime() - t_update_start;
                     idx += time_seq[k];
                     // cout << "pbp output effect feat num:" << effct_feat_num << endl;
                 }
@@ -870,7 +890,7 @@ int main(int argc, char** argv)
                         }     
                         double dt = time_current - t_last;
                         t_last = time_current;
-                        double propag_start = omp_get_wtime();
+                        double propag_start = get_wtime();
                         
                         if(!prop_at_freq_of_imu)
                         {   
@@ -883,9 +903,9 @@ int main(int argc, char** argv)
                         }
                         kf_input.predict(dt, Q_input, input_in, true, false); 
 
-                        propag_time += omp_get_wtime() - propag_start;
+                        propag_time += get_wtime() - propag_start;
 
-                        double t_update_start = omp_get_wtime();
+                        double t_update_start = get_wtime();
                         
                         if (feats_down_size < 1)
                         {
@@ -900,7 +920,7 @@ int main(int argc, char** argv)
                             continue;
                         }
 
-                        solve_start = omp_get_wtime();
+                        solve_start = get_wtime();
 
                         if (publish_odometry_without_downsample)
                         {
@@ -921,9 +941,9 @@ int main(int argc, char** argv)
                             PointType &point_world_j = feats_down_world->points[idx+j+1];
                             pointBodyToWorld(&point_body_j, &point_world_j); 
                         }
-                        solve_time += omp_get_wtime() - solve_start;
+                        solve_time += get_wtime() - solve_start;
                     
-                        update_time += omp_get_wtime() - t_update_start;
+                        update_time += get_wtime() - t_update_start;
                         idx = idx + time_seq[k];
                     }  
                 }
@@ -1010,14 +1030,14 @@ int main(int argc, char** argv)
             }
 
             /*** add the feature points to map ***/
-            t3 = omp_get_wtime();
+            t3 = get_wtime();
             
             if(feats_down_size > 4)
             {
                 MapIncremental();
             }
 
-            t5 = omp_get_wtime();
+            t5 = get_wtime();
             /******* Publish points *******/
             if (path_en)                         publish_path(pubPath);
             if (scan_pub_en || pcd_save_en)      publish_frame_world(pubLaserCloudFullRes);

@@ -26,7 +26,7 @@ void standard_pcl_cbk(const sensor_msgs::msg::PointCloud2::ConstSharedPtr &msg)
 {
     // mtx_buffer.lock();
     scan_count ++;
-    double preprocess_start_time = omp_get_wtime();
+    double preprocess_start_time = get_wtime();
     double msg_time = get_time_sec(msg->header.stamp);
     if (msg_time < last_timestamp_lidar)
     {
@@ -97,7 +97,7 @@ void standard_pcl_cbk(const sensor_msgs::msg::PointCloud2::ConstSharedPtr &msg)
         }
     }
     }
-    s_plot11[scan_count] = omp_get_wtime() - preprocess_start_time;
+    s_plot11[scan_count] = get_wtime() - preprocess_start_time;
     // mtx_buffer.unlock();
     // sig_buffer.notify_all();
 }
@@ -105,7 +105,7 @@ void standard_pcl_cbk(const sensor_msgs::msg::PointCloud2::ConstSharedPtr &msg)
 void livox_pcl_cbk(const livox_ros_driver2::msg::CustomMsg::ConstSharedPtr &msg) 
 {
     // mtx_buffer.lock();
-    double preprocess_start_time = omp_get_wtime();
+    double preprocess_start_time = get_wtime();
     scan_count ++;
     double msg_time = get_time_sec(msg->header.stamp);
     if (msg_time < last_timestamp_lidar)
@@ -139,45 +139,45 @@ void livox_pcl_cbk(const livox_ros_driver2::msg::CustomMsg::ConstSharedPtr &msg)
     }
     else
     {
-    PointCloudXYZI::Ptr  ptr(new PointCloudXYZI(10000,1));
-    p_pre->process(msg, ptr); 
-    if (con_frame)
-    {
-        if (frame_ct == 0)
+        PointCloudXYZI::Ptr  ptr(new PointCloudXYZI(10000,1));
+        p_pre->process(msg, ptr); 
+        if (con_frame)
         {
-            time_con = last_timestamp_lidar; //get_time_sec(msg->header.stamp);
-        }
-        if (frame_ct < 10)
-        {
-            for (int i = 0; i < ptr->size(); i++)
+            if (frame_ct == 0)
             {
-                ptr->points[i].curvature += (last_timestamp_lidar - time_con) * 1000;
-                ptr_con->push_back(ptr->points[i]);
+                time_con = last_timestamp_lidar; //get_time_sec(msg->header.stamp);
             }
-            frame_ct ++;
+            if (frame_ct < 10)
+            {
+                for (int i = 0; i < ptr->size(); i++)
+                {
+                    ptr->points[i].curvature += (last_timestamp_lidar - time_con) * 1000;
+                    ptr_con->push_back(ptr->points[i]);
+                }
+                frame_ct ++;
+            }
+            else
+            {
+                PointCloudXYZI::Ptr  ptr_con_i(new PointCloudXYZI(10000,1));
+                // cout << "ptr div num:" << ptr_div->size() << endl;
+                *ptr_con_i = *ptr_con;
+                double time_con_i = time_con;
+                lidar_buffer.push_back(ptr_con_i);
+                time_buffer.push_back(time_con_i);
+                ptr_con->clear();
+                frame_ct = 0;
+            }
         }
         else
         {
-            PointCloudXYZI::Ptr  ptr_con_i(new PointCloudXYZI(10000,1));
-            // cout << "ptr div num:" << ptr_div->size() << endl;
-            *ptr_con_i = *ptr_con;
-            double time_con_i = time_con;
-            lidar_buffer.push_back(ptr_con_i);
-            time_buffer.push_back(time_con_i);
-            ptr_con->clear();
-            frame_ct = 0;
+            if (ptr->points.size() > 0)
+            {
+                lidar_buffer.emplace_back(ptr);
+                time_buffer.emplace_back(msg_time);
+            }
         }
     }
-    else
-    {
-        if (ptr->points.size() > 0)
-        {
-            lidar_buffer.emplace_back(ptr);
-            time_buffer.emplace_back(msg_time);
-        }
-    }
-    }
-    s_plot11[scan_count] = omp_get_wtime() - preprocess_start_time;
+    s_plot11[scan_count] = get_wtime() - preprocess_start_time;
     // mtx_buffer.unlock();
     // sig_buffer.notify_all();
 }

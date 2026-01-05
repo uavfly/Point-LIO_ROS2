@@ -1,5 +1,8 @@
 // #include <../include/IKFoM/IKFoM_toolkit/esekfom/esekfom.hpp>
 #include "Estimator.h"
+#include <tbb/parallel_for.h>
+#include <tbb/blocked_range.h>
+#include <tbb/enumerable_thread_specific.h>
 
 PointCloudXYZI::Ptr normvec(new PointCloudXYZI(100000, 1));
 std::vector<int> time_seq;
@@ -112,64 +115,59 @@ Eigen::Matrix<double, 30, 30> df_dx_output(state_output &s, const input_ikfom &i
 void h_model_input(state_input &s, Eigen::Matrix3d cov_p, Eigen::Matrix3d cov_R, esekfom::dyn_share_modified<double> &ekfom_data)
 {
 	bool match_in_map = false;
-	VF(4) pabcd;
-	pabcd.setZero();
 	normvec->resize(time_seq[k]);
-	int effect_num_k = 0;
-	for (int j = 0; j < time_seq[k]; j++)
-	{
-		PointType &point_body_j  = feats_down_body->points[idx+j+1];
-		PointType &point_world_j = feats_down_world->points[idx+j+1];
-		pointBodyToWorld(&point_body_j, &point_world_j); 
-		V3D p_body = pbody_list[idx+j+1];
-		double p_norm = p_body.norm();
-		V3D p_world;
-		p_world << point_world_j.x, point_world_j.y, point_world_j.z;
-		{
-			auto &points_near = Nearest_Points[idx+j+1];
-            ivox_->GetClosestPoint(point_world_j, points_near, NUM_MATCH_POINTS); // 
-			if ((points_near.size() < NUM_MATCH_POINTS)) // || pointSearchSqDis[NUM_MATCH_POINTS - 1] > 5) // 5)
-			{
-				point_selected_surf[idx+j+1] = false;
-			}
-			else
-			{
-				point_selected_surf[idx+j+1] = false;
-				if (esti_plane(pabcd, points_near, plane_thr)) //(planeValid)
-				{
-					float pd2 = fabs(pabcd(0) * point_world_j.x + pabcd(1) * point_world_j.y + pabcd(2) * point_world_j.z + pabcd(3));
-					// V3D norm_vec;
-					// M3D Rpf, pf;
-					// pf = crossmat_list[idx+j+1];
-					// // pf << SKEW_SYM_MATRX(p_body);
-					// Rpf = s.rot * pf;
-					// norm_vec << pabcd(0), pabcd(1), pabcd(2);
-					// double noise_state = norm_vec.transpose() * (cov_p+Rpf*cov_R*Rpf.transpose())  * norm_vec + sqrt(p_norm) * 0.001;
-					// // if (p_norm > match_s * pd2 * pd2)
-					// double epsilon = pd2 / sqrt(noise_state);
-					// // cout << "check epsilon:" << epsilon << endl;
-					// double weight = 1.0; // epsilon / sqrt(epsilon * epsilon+1);
-					// if (epsilon > 1.0) 
-					// {
-					// 	weight = sqrt(2 * epsilon - 1) / epsilon;
-					// 	pabcd(0) = weight * pabcd(0);
-					// 	pabcd(1) = weight * pabcd(1);
-					// 	pabcd(2) = weight * pabcd(2);
-					// 	pabcd(3) = weight * pabcd(3);
-					// }
-					if (p_norm > match_s * pd2 * pd2)
-					{
-						point_selected_surf[idx+j+1] = true;
-						normvec->points[j].x = pabcd(0);
-						normvec->points[j].y = pabcd(1);
-						normvec->points[j].z = pabcd(2);
-						normvec->points[j].intensity = pabcd(3);
-						effect_num_k ++;
-					}
-				}  
-			}
-		}
-	}
+	std::atomic<int> effect_num_k(0);
+    
+    // Grainsize set to 256 to reduce scheduler overhead
+    tbb::parallel_for(tbb::blocked_range<int>(0, time_seq[k], 256), [&](const tbb::blocked_range<int>& r) {
+        int local_effect_num = 0; // Local accumulator
+		#ifdef IVOX_NODE_TYPE_OCTVOXMAP
+        	IVoxType::SearchCache cache;
+		#endif
+        for (int j = r.begin(); j != r.end(); ++j)
+        {
+            VF(4) pabcd;
+            pabcd.setZero();
+            PointType &point_body_j  = feats_down_body->points[idx+j+1];
+            PointType &point_world_j = feats_down_world->points[idx+j+1];
+            pointBodyToWorld(&point_body_j, &point_world_j); 
+            V3D p_body = pbody_list[idx+j+1];
+            double p_norm = p_body.norm();
+            V3D p_world;
+            p_world << point_world_j.x, point_world_j.y, point_world_j.z;
+            {
+                auto &points_near = Nearest_Points[idx+j+1];
+				#ifdef IVOX_NODE_TYPE_OCTVOXMAP
+                	ivox_->GetClosestPoint(point_world_j, points_near, NUM_MATCH_POINTS, 5.0, &cache);
+				#else
+                	ivox_->GetClosestPoint(point_world_j, points_near, NUM_MATCH_POINTS); 
+				#endif
+                if ((points_near.size() < NUM_MATCH_POINTS)) // || pointSearchSqDis[NUM_MATCH_POINTS - 1] > 5) // 5)
+                {
+                    point_selected_surf[idx+j+1] = false;
+                }
+                else
+                {
+                    point_selected_surf[idx+j+1] = false;
+                    if (esti_plane(pabcd, points_near, plane_thr)) //(planeValid)
+                    {
+                        float pd2 = fabs(pabcd(0) * point_world_j.x + pabcd(1) * point_world_j.y + pabcd(2) * point_world_j.z + pabcd(3));
+                        if (p_norm > match_s * pd2 * pd2)
+                        {
+                            point_selected_surf[idx+j+1] = true;
+                            normvec->points[j].x = pabcd(0);
+                            normvec->points[j].y = pabcd(1);
+                            normvec->points[j].z = pabcd(2);
+                            normvec->points[j].intensity = pabcd(3);
+                            local_effect_num++;
+                        }
+                    }  
+                }
+            }
+        }
+        effect_num_k += local_effect_num; // Atomic update once per chunk
+    });
+
 	if (effect_num_k == 0) 
 	{
 		ekfom_data.valid = false;
@@ -218,66 +216,62 @@ void h_model_input(state_input &s, Eigen::Matrix3d cov_p, Eigen::Matrix3d cov_R,
 void h_model_output(state_output &s, Eigen::Matrix3d cov_p, Eigen::Matrix3d cov_R, esekfom::dyn_share_modified<double> &ekfom_data)
 {
 	bool match_in_map = false;
-	VF(4) pabcd;
-	pabcd.setZero();
 	normvec->resize(time_seq[k]);
-	int effect_num_k = 0;
-	for (int j = 0; j < time_seq[k]; j++)
-	{
-		PointType &point_body_j  = feats_down_body->points[idx+j+1];
-		PointType &point_world_j = feats_down_world->points[idx+j+1];
-		pointBodyToWorld(&point_body_j, &point_world_j); 
-		V3D p_body = pbody_list[idx+j+1];
-		double p_norm = p_body.norm();
-		V3D p_world;
-		p_world << point_world_j.x, point_world_j.y, point_world_j.z;
-		{
-			auto &points_near = Nearest_Points[idx+j+1];
-			
-            ivox_->GetClosestPoint(point_world_j, points_near, NUM_MATCH_POINTS); // 
-			
-			if ((points_near.size() < NUM_MATCH_POINTS)) // || pointSearchSqDis[NUM_MATCH_POINTS - 1] > 5)
-			{
-				point_selected_surf[idx+j+1] = false;
-			}
-			else
-			{
-				point_selected_surf[idx+j+1] = false;
-				if (esti_plane(pabcd, points_near, plane_thr)) //(planeValid)
-				{
-					float pd2 = fabs(pabcd(0) * point_world_j.x + pabcd(1) * point_world_j.y + pabcd(2) * point_world_j.z + pabcd(3));
-					// V3D norm_vec;
-					// M3D Rpf, pf;
-					// pf = crossmat_list[idx+j+1];
-					// // pf << SKEW_SYM_MATRX(p_body);
-					// Rpf = s.rot * pf;
-					// norm_vec << pabcd(0), pabcd(1), pabcd(2);
-					// double noise_state = norm_vec.transpose() * (cov_p+Rpf*cov_R*Rpf.transpose())  * norm_vec + sqrt(p_norm) * 0.001;
-					// // if (p_norm > match_s * pd2 * pd2)
-					// double epsilon = pd2 / sqrt(noise_state);
-					// double weight = 1.0; // epsilon / sqrt(epsilon * epsilon+1);
-					// if (epsilon > 1.0) 
-					// {
-					// 	weight = sqrt(2 * epsilon - 1) / epsilon;
-					// 	pabcd(0) = weight * pabcd(0);
-					// 	pabcd(1) = weight * pabcd(1);
-					// 	pabcd(2) = weight * pabcd(2);
-					// 	pabcd(3) = weight * pabcd(3);
-					// }
-					if (p_norm > match_s * pd2 * pd2)
-					{
-						// point_selected_surf[i] = true;
-						point_selected_surf[idx+j+1] = true;
-						normvec->points[j].x = pabcd(0);
-						normvec->points[j].y = pabcd(1);
-						normvec->points[j].z = pabcd(2);
-						normvec->points[j].intensity = pabcd(3);
-						effect_num_k ++;
-					}
-				}  
-			}
-		}
-	}
+	std::atomic<int> effect_num_k(0);
+    
+    // Grainsize set to 256 to reduce scheduler overhead
+    tbb::parallel_for(tbb::blocked_range<int>(0, time_seq[k], 256), [&](const tbb::blocked_range<int>& r) {
+        int local_effect_num = 0; // Local accumulator
+		#ifdef IVOX_NODE_TYPE_OCTVOXMAP
+			IVoxType::SearchCache cache;
+		#endif
+        for (int j = r.begin(); j != r.end(); ++j)
+        {
+            VF(4) pabcd;
+            pabcd.setZero();
+            PointType &point_body_j  = feats_down_body->points[idx+j+1];
+            PointType &point_world_j = feats_down_world->points[idx+j+1];
+            pointBodyToWorld(&point_body_j, &point_world_j); 
+            V3D p_body = pbody_list[idx+j+1];
+            double p_norm = p_body.norm();
+            V3D p_world;
+            p_world << point_world_j.x, point_world_j.y, point_world_j.z;
+            {
+                auto &points_near = Nearest_Points[idx+j+1];
+                
+				#ifdef IVOX_NODE_TYPE_OCTVOXMAP
+					ivox_->GetClosestPoint(point_world_j, points_near, NUM_MATCH_POINTS, 5.0, &cache);
+				#else
+					ivox_->GetClosestPoint(point_world_j, points_near, NUM_MATCH_POINTS); 
+				#endif
+                
+                if ((points_near.size() < NUM_MATCH_POINTS)) // || pointSearchSqDis[NUM_MATCH_POINTS - 1] > 5)
+                {
+                    point_selected_surf[idx+j+1] = false;
+                }
+                else
+                {
+                    point_selected_surf[idx+j+1] = false;
+                    if (esti_plane(pabcd, points_near, plane_thr)) //(planeValid)
+                    {
+                        float pd2 = fabs(pabcd(0) * point_world_j.x + pabcd(1) * point_world_j.y + pabcd(2) * point_world_j.z + pabcd(3));
+                        if (p_norm > match_s * pd2 * pd2)
+                        {
+                            // point_selected_surf[i] = true;
+                            point_selected_surf[idx+j+1] = true;
+                            normvec->points[j].x = pabcd(0);
+                            normvec->points[j].y = pabcd(1);
+                            normvec->points[j].z = pabcd(2);
+                            normvec->points[j].intensity = pabcd(3);
+                            local_effect_num++;
+                        }
+                    }  
+                }
+            }
+        }
+        effect_num_k += local_effect_num; // Atomic update once per chunk
+    });
+
 	if (effect_num_k == 0) 
 	{
 		ekfom_data.valid = false;
